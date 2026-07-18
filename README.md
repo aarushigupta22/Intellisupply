@@ -1,358 +1,810 @@
-# IntelliSupply
+# IntelliSupply AI
+### Agentic Inventory Decision Intelligence Platform
 
-**AI-native supply chain intelligence** — unified inventory, demand forecasting, last-mile dispatch, and conversational operations across databases, knowledge graphs, and ML models.
+> An AI system that helps supply chain planners understand disruptions, simulate thousands of possible futures, compare intervention strategies, and automatically execute inventory decisions within configurable business policies.
 
-IntelliSupply connects warehouse and hub data with logistics ML (clustering, courier assignment, route sequencing, ETA) and agentic copilots that answer operational questions. It is built for real dispatch workflows: learned delivery sequences (not only shortest-path routing), leakage-safe models, and optional Neo4j GraphRAG over your network.
-
----
-
-## Table of contents
-
-- [Capabilities](#capabilities)
-- [Architecture](#architecture)
-- [Repository structure](#repository-structure)
-- [Prerequisites](#prerequisites)
-- [Quick start](#quick-start)
-- [Running services](#running-services)
-- [Configuration](#configuration)
-- [Development workflows](#development-workflows)
-- [Testing](#testing)
-- [Documentation](#documentation)
-- [Roadmap](#roadmap)
+![Python](https://img.shields.io/badge/Python-3.12+-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-green)
+![LangGraph](https://img.shields.io/badge/LangGraph-Agentic%20Workflows-orange)
+![LLM](https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Groq-purple)
+![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 ---
 
-## Capabilities
+## Overview
 
-| Area | What it does |
-|------|----------------|
-| **Order clustering** | Groups nearby deliveries (DBSCAN on geospatial features) |
-| **Courier assignment** | Maps clusters to couriers via historical assignments or live nearest-available matching |
-| **Route sequencing** | LightGBM ranker predicts next stop / full route from courier state (LaDe-trained, v3 honest features) |
-| **ETA prediction** | Estimates delivery time in minutes with spatial, temporal, and courier workload features |
-| **Demand forecasting** | Regional package demand inference (lags, rolling stats, calendar features) |
-| **Inventory Q&A** | Natural language → SQL over Postgres (products, warehouses, hubs) |
-| **Logistics GraphRAG** | Neo4j knowledge graph + LLM-generated Cypher (hubs, couriers, orders, routes) |
-| **Agentic orchestration** | LangGraph routes queries to inventory or logistics specialist agents |
-| **Operator UI** | React dashboard: overview KPIs, inventory, route map + shipment panel + copilot sidebar |
+Traditional inventory systems can forecast demand, but they rarely answer what-if scenarios like:
 
----
+- *What happens if supplier deliveries are delayed by 3 days?*
+- *What will happen if I start a promotion in the next month?*
+- *What happens to demand and inventory if an epidemic hits my city?*
+- *What is the probability of a stockout under 50% demand increase?*
 
-## Architecture
+IntelliSupply was built to solve these problems.
 
-```text
-┌─────────────────────────────────────────────────────────────────────────┐
-│                         Frontend (React + Vite)                          │
-│              Overview · Inventory · Logistics map + copilot              │
-└─────────────────────────────────┬───────────────────────────────────────┘
-                                  │
-┌─────────────────────────────────▼───────────────────────────────────────┐
-│                    Agentic AI (LangGraph orchestrator)                   │
-│         Intent → Router → Inventory agent | Logistics agent              │
-│              NL-to-SQL · Demand ML · GraphRAG · ETA · Routes             │
-└───────┬─────────────────┬──────────────────────┬────────────────────────┘
-        │                 │                      │
-        ▼                 ▼                      ▼
-┌───────────────┐  ┌──────────────┐    ┌────────────────────────────────┐
-│ Postgres      │  │ Neo4j        │    │ ML services                     │
-│ (inventory)   │  │ (logistics   │    │ Route ranker · ETA · Demand     │
-│               │  │  graph)      │    │ Full pipeline: cluster→assign→  │
-└───────────────┘  └──────────────┘    │ sequence → maps (OSRM/AMap)     │
-                                       └────────────────────────────────┘
-                                                    ▲
-                                       ┌────────────┴────────────┐
-                                       │ FastAPI unified gateway  │
-                                       │  /route · /demand · /eta │
-                                       └─────────────────────────┘
-```
+Instead of functioning as a chatbot, IntelliSupply is an **agentic decision intelligence system** that combines LLM reasoning with deterministic simulation engines, machine learning models, optimization logic, and policy-based execution.
 
-**Design principle:** the ranker decides *which stop comes next*; the routing engine decides *how to drive between stops*. Agents and APIs share the same inference code paths.
+The LLM is responsible for understanding business intent and orchestrating workflows.
+
+All quantitative predictions come from deterministic simulation and machine learning models rather than the language model itself.
+
+This architecture prevents hallucinated inventory decisions while still providing natural language interaction.
 
 ---
 
-## Repository structure
+# Why Agentic AI?
 
-```text
-IntelliSupply/
-├── config/                    # Shared paths and env loader
-├── models/                      # Trained artifacts (route, ETA pkls; demand HF bundle)
-├── frontend/app/              # React + Vite + Tailwind operator UI
-├── FastAPI/                   # Unified API gateway (/route, /demand, /eta, /copilot)
-├── agentic_ai/                # LangGraph orchestrator + inventory/logistics agents
-├── ml/                        # Orchestrator ML adapter layer
-├── ml_services/
-│   ├── route_prediction/      # LightGBM ranker, full dispatch pipeline
-│   └── eta-prediction/        # ETA model training & inference
-├── rag/
-│   ├── inventory/             # NL-to-SQL chatbot over Postgres
-│   └── graphdb/               # Neo4j load + GraphRAG
-├── tests/                     # Root pytest suite
-└── README.md                  # This file
+Most inventory assistants stop after answering questions.
+
+IntelliSupply goes further.
+
+It reasons about the user's request, decides which analytical pipeline should execute, runs simulations, compares intervention strategies, validates automation policies, and can automatically execute approved actions.
+
+The system therefore behaves like an operations analyst instead of a retrieval chatbot.
+
+---
+
+# Key Features
+
+## Scenario Understanding
+
+Convert natural language requests into structured operational constraints.
+
+Example:
+
+> "Demand for laptops in Bangalore is expected to increase by 30% next week."
+
+↓
+
+```json
+{
+  "product": "Laptop",
+  "location": "Bangalore",
+  "demand_change": "+30%",
+  "time_window": "7 days"
+}
 ```
 
 ---
 
-## Prerequisites
+## Demand Reforecasting
 
-| Requirement | Notes |
-|-------------|--------|
-| **Python 3.12+** | Recommended for agents, RAG, and ML |
-| **Node.js 18+** | Frontend (`frontend/app`) |
-| **NVIDIA API key** | Agents and GraphRAG use [NVIDIA NIM](https://build.nvidia.com/) (`integrate.api.nvidia.com`) |
-| **Postgres** | Inventory NL-to-SQL (Supabase direct URL) |
-| **Neo4j 5.x** (optional) | Logistics GraphRAG; agents fall back to route/ETA ML without it |
-| **Supabase** (optional) | One-time load of logistics tables into Neo4j |
-| **Trained artifacts** | `route_ranker.pkl`, demand/ETA pickles (see workflows below) |
+Retrains inventory expectations whenever business assumptions change.
+
+Instead of relying on historical forecasts, the forecasting model generates updated demand estimates based on the current scenario.
 
 ---
 
-## Quick start
+## Monte Carlo Simulation
 
-### 1. Clone and Python environment
+Generates thousands of possible inventory futures by varying:
 
-```powershell
-cd C:\Users\Relanto\IntelliSupply
+- demand
+- replenishment delays
+- supplier uncertainty
+- operational variability
+
+This estimates the probability distribution of future outcomes rather than a single prediction.
+
+---
+
+## Discrete Event Simulation (DES)
+
+Models inventory movement through time.
+
+The simulation captures:
+
+- incoming replenishments
+- outgoing customer demand
+- stock depletion
+- inventory transfers
+- reorder events
+
+This produces realistic operational behaviour instead of static forecasts.
+
+---
+
+## Decision Optimization
+
+The agent evaluates multiple interventions including:
+
+- Same-city hub transfers
+- Replenishment acceleration
+- No intervention
+- Policy-based automation
+
+Each option is simulated independently before recommending the best action.
+
+---
+
+## Automated Execution
+
+If an action satisfies configured business policies, the system can automatically:
+
+- create shipment requests
+- assign couriers
+- schedule inventory transfers
+- generate audit logs
+
+High-risk actions remain protected through Role-Based Access Control (RBAC).
+
+---
+
+## Explainable AI
+
+The language model never invents inventory numbers.
+
+Instead:
+
+- simulations generate numerical outcomes
+- ML models produce predictions
+- the LLM explains the results in natural language
+
+This separation significantly reduces hallucinations.
+
+---
+
+# Architecture
+
+```text
+                    User
+                      │
+                      ▼
+          Scenario Understanding Agent
+                      │
+                      ▼
+             Structured Scenario
+                      │
+                      ▼
+           Demand Reforecasting
+                      │
+                      ▼
+       Monte Carlo World Generator
+                      │
+                      ▼
+      Discrete Event Simulation (DES)
+                      │
+                      ▼
+         Outcome Discovery Engine
+                      │
+                      ▼
+      Decision Optimization Engine
+                      │
+                      ▼
+      Policy Validation & RBAC Check
+                      │
+            ┌─────────┴─────────┐
+            │                   │
+            ▼                   ▼
+     Auto Execute         Human Approval
+            │                   │
+            └─────────┬─────────┘
+                      ▼
+             Natural Language Report
+```
+
+---
+
+# Core Design Principles
+
+### LLMs should reason, not calculate.
+
+Inventory forecasts, probabilities and recommendations should come from deterministic simulation and machine learning models—not from token prediction.
+
+---
+
+### Every recommendation must be traceable.
+
+Every suggested action can be traced back to:
+
+- forecast outputs
+- simulation results
+- optimization logic
+- automation policies
+
+---
+
+### Simulate before acting.
+
+Instead of recommending actions immediately, every intervention is simulated first so planners can compare outcomes before execution.
+
+---
+
+### Production-first architecture.
+
+The system was designed around modular pipelines, explicit workflow state, deterministic components and independently testable stages rather than a single monolithic prompt.
+
+# Agent Workflow
+
+Unlike traditional RAG systems, IntelliSupply follows a deterministic multi-stage workflow where every stage has a single responsibility.
+
+```mermaid
+flowchart TD
+
+A[User Scenario]
+
+A --> B[Stage 1<br/>Scenario Understanding]
+
+B --> C[Stage 2<br/>Demand Reforecasting]
+
+C --> D[Stage 3<br/>Monte Carlo World Generation]
+
+D --> E[Stage 4<br/>Outcome Probability Simulation]
+
+E --> F[Stage 5<br/>Discrete Event Simulation]
+
+F --> G[Stage 6<br/>Outcome Discovery]
+
+G --> H[Stage 7<br/>Decision Optimization]
+
+H --> I[Stage 8<br/>Policy Validation]
+
+I --> J{RBAC Approval?}
+
+J -->|Approved| K[Stage 9<br/>Automatic Execution]
+
+J -->|Denied| L[Recommendation Report]
+
+K --> M[Shipment Created]
+
+L --> M
+```
+
+---
+
+# Workflow Stages
+
+## Stage 1 — Scenario Understanding
+
+The workflow begins with an LLM interpreting the user's request.
+
+Example:
+
+> Demand for Product A is expected to increase by 30% next week.
+
+The model extracts structured constraints instead of immediately generating recommendations.
+
+Example output:
+
+- affected products
+- warehouse
+- expected demand change
+- duration
+- assumptions
+- business constraints
+
+These structured constraints become the input for every downstream stage.
+
+---
+
+## Stage 2 — Demand Reforecasting
+
+If the scenario modifies demand assumptions, the forecasting model generates a new demand forecast.
+
+The LLM never estimates demand itself.
+
+Instead, forecasting is delegated to trained machine learning models.
+
+---
+
+## Stage 3 — Monte Carlo World Generation
+
+Inventory systems operate under uncertainty.
+
+Instead of assuming a single future, IntelliSupply generates thousands of possible worlds by sampling:
+
+- customer demand
+- replenishment delays
+- supplier uncertainty
+- lead time variation
+
+Each simulation represents one realistic future.
+
+---
+
+## Stage 4 — Outcome Probability Simulation
+
+The generated worlds are analysed to estimate probabilities for events such as:
+
+- stockouts
+- delayed replenishment
+- inventory exhaustion
+- overstock
+- service level degradation
+
+Rather than producing one answer, the system estimates likelihoods.
+
+---
+
+## Stage 5 — Discrete Event Simulation
+
+The DES engine simulates inventory movement over time.
+
+Events include:
+
+- customer orders
+- replenishments
+- warehouse transfers
+- inventory depletion
+- reorder triggers
+
+This creates a realistic operational timeline rather than static calculations.
+
+---
+
+## Stage 6 — Outcome Discovery
+
+Simulation outputs are converted into actionable insights.
+
+Examples:
+
+- Expected stockout date
+- Probability of stockout
+- Inventory utilization
+- Service level impact
+- Financial impact
+
+These become the basis for optimization.
+
+---
+
+## Stage 7 — Decision Optimization
+
+Instead of recommending a single action, IntelliSupply evaluates multiple intervention strategies independently.
+
+Examples include:
+
+- No action
+- Same-city inventory transfer
+- Early replenishment
+- Transfer from alternate warehouse
+
+Each option is simulated before comparison.
+
+The agent recommends the strategy with the best operational outcome.
+
+---
+
+## Stage 8 — Policy Validation
+
+Before execution, recommendations are checked against configurable business policies.
+
+Examples:
+
+- Minimum inventory thresholds
+- Warehouse permissions
+- Product restrictions
+- Transfer limits
+
+Only policy-compliant actions proceed.
+
+---
+
+## Stage 9 — Automatic Execution
+
+If approval rules are satisfied, the system automatically:
+
+- creates shipment requests
+- schedules transfers
+- assigns couriers
+- records audit logs
+
+Otherwise, recommendations are presented for human approval.
+
+---
+
+# Workflow State
+
+The platform uses explicit workflow state rather than relying on the LLM's context window.
+
+Each stage reads from and writes to shared state.
+
+State includes:
+
+- User scenario
+- Forecast outputs
+- Simulation parameters
+- Monte Carlo results
+- DES outputs
+- Candidate actions
+- Policy decisions
+- Execution status
+
+Because state is persisted across the workflow, failed stages can retry without restarting the entire pipeline.
+
+---
+
+# Tool Calling
+
+The LLM acts purely as an orchestrator.
+
+Specialized tools perform domain-specific work.
+
+| Tool | Responsibility |
+|-------|----------------|
+| Forecasting Model | Predict updated demand |
+| Monte Carlo Engine | Generate future inventory worlds |
+| DES Simulator | Simulate warehouse operations |
+| Optimization Engine | Compare interventions |
+| Pandas | Operational inventory data |
+| Route Assignment Model | Recommend shipment routing |
+| Shipment API | Execute approved transfers |
+
+The LLM decides **which tool to invoke** but never replaces deterministic computation.
+
+---
+
+# Why Separate Simulation From The LLM?
+
+A common issue with LLM-based business assistants is hallucinated numerical outputs.
+
+IntelliSupply avoids this by separating responsibilities.
+
+| Component | Responsibility |
+|------------|---------------|
+| LLM | Understand, reason, orchestrate, explain |
+| ML Models | Forecast demand |
+| Monte Carlo | Model uncertainty |
+| DES | Simulate operations |
+| Optimization Engine | Compare actions |
+| Policy Engine | Decide execution |
+| APIs | Execute business actions |
+
+This architecture ensures every recommendation is reproducible and grounded in deterministic computation.
+
+---
+
+# Design Decisions
+
+## Explainability First
+
+Every recommendation can be traced back to:
+
+- simulation outputs
+- forecasting results
+- optimization scores
+- execution policies
+
+rather than opaque LLM reasoning.
+
+---
+
+## Modular Pipelines
+
+Each stage is independently replaceable.
+
+For example:
+
+- Forecasting models can be upgraded without modifying orchestration.
+- New optimization algorithms can be introduced without changing simulation.
+- Additional execution tools can be plugged into the workflow.
+
+---
+
+## Production-Oriented
+
+The workflow was designed around:
+
+- deterministic execution
+- retryable stages
+- explicit workflow state
+- modular tools
+- auditability
+- explainable decision making
+
+instead of a single prompt-driven pipeline.
+
+# Tech Stack
+
+## AI & Agent Orchestration
+
+- LangGraph
+- LangChain
+- Groq API
+- Structured Outputs
+
+---
+
+## Machine Learning
+
+- XGBoost
+- LightGBM
+- Scikit-learn
+
+---
+
+## Simulation
+
+- Monte Carlo Simulation
+- Discrete Event Simulation (DES)
+
+---
+
+## Backend
+
+- FastAPI
+- PostgreSQL
+- SQLAlchemy
+- Pydantic
+
+---
+
+## Infrastructure
+
+- Docker
+- Git
+- Python
+# Installation
+
+Clone the repository
+
+```bash
+git clone https://github.com/aarushigupta22/Intellisupply.git
+
+cd Intellisupply/Inventory_intelligence_agent
+```
+
+---
+
+Create a virtual environment
+
+```bash
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
 ```
 
-Install dependencies per component you need (see [Running services](#running-services)).
+Activate
 
-### 2. Environment file
+Linux / macOS
 
-Copy the example and fill in secrets (never commit `.env`):
-
-```powershell
-copy .env.example .env
-# Edit .env with your keys
+```bash
+source .venv/bin/activate
 ```
 
-For the frontend, optionally copy `frontend/app/.env.example` to `frontend/app/.env.local`.
+Windows
 
-See [Configuration](#configuration).
-
-### 3. Start the unified ML API
-
-```powershell
-python FastAPI/run.py
+```bash
+.venv\Scripts\activate
 ```
 
-Open http://127.0.0.1:8000/docs — health, route, demand, and ETA endpoints.
+---
 
-### 4. Start the frontend
+Install dependencies
 
-```powershell
-cd frontend\app
-npm install
-npm run dev
+```bash
+pip install -r requirements.txt
 ```
 
-Open the URL Vite prints (typically http://localhost:5173). Default route: `/routes` (logistics map).
+---
 
-### 5. Run the agent CLI (optional)
+Configure environment variables
 
-```powershell
-cd agentic_ai
+Create a `.env` file.
+
+Example
+
+```en
+
+GROQ_API_KEY=
+
+DATABASE_URL=
+
+MODEL_PATH=models/
+
+LOG_LEVEL=INFO
+```
+
+---
+
+# Running the Application
+
+Start the FastAPI server
+
+```bash
+uvicorn app.main:app --reload
+```
+
+or
+
+```bash
 python main.py
 ```
 
----
-
-## Running services
-
-### Unified ML API (`FastAPI/`)
-
-Single gateway for all inference.
-
-```powershell
-python FastAPI/run.py
-```
-
-| Endpoint prefix | Description |
-|-----------------|-------------|
-| `GET /health` | Service load status |
-| `/route` | Next-stop and full-route sequence prediction |
-| `/demand` | Regional demand forecasting |
-| `/eta` | Delivery ETA (minutes) |
-
-Details: [FastAPI/README.md](FastAPI/README.md)
-
-**Port conflict (Windows):** if port 8000 is in use, `netstat -ano | findstr :8000` then `taskkill /PID <pid> /F`, or `$env:PORT=8001; python FastAPI/run.py`.
-
-### Frontend (`frontend/app/`)
-
-```powershell
-cd frontend\app
-npm install
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000).
-| Route | Page |
-|-------|------|
-| `/routes` | Logistics map, shipments, AI copilot sidebar |
-| `/inventory` | Stock and warehouse views |
-| `/overview` | KPI dashboard + floating copilot |
-
-Build for production: `npm run build` then `npm run preview`.
-
-### Agentic orchestrator (`agentic_ai/`)
-
-Interactive CLI with intent routing and tool-calling agents:
-
-- **Inventory:** `nl_to_sql`, `predict_demand`
-- **Logistics:** `graphrag_query`, `predict_eta`, `predict_next_stop`, `predict_route_sequence`
-
-```powershell
-cd agentic_ai
-python main.py
-```
-
-Agents call ML inference in-process via `agentic_ai/integrations/ml_bridge.py` (same logic as `FastAPI/services/`).
-
-### RAG — inventory chatbot
-
-Requires root `.env` with `DATABASE_URL` and `NVIDIA_API_KEY`.
-
-```powershell
-cd rag\inventory
-python -m chatbot.chatbot
-```
-
-### RAG — Neo4j graph load & GraphRAG
-
-One-time setup (Windows example):
-
-```powershell
-cd rag
-python -m graphdb.create_constraints
-python -m graphdb.load_graph
-python -m graphdb.graph_rag
-```
-
-Without Neo4j, logistics agent questions still work via **route/ETA ML** (`graph_used: false`).  
-Full guide: [rag/graphdb/README.md](rag/graphdb/README.md).
+depending on your project structure.
 
 ---
 
-## Configuration
+Open
 
-All services load a **single** root [`.env`](.env.example) via [`config/env.py`](config/env.py). Copy `.env.example` to `.env` and fill in values.
-
-### NVIDIA / LLM (agents + GraphRAG)
-
-```env
-NVIDIA_API_KEY=your_key
-GRAPH_LLM_MODEL=meta/llama-3.1-8b-instruct
+```
+http://localhost:8000/docs
 ```
 
-### Inventory Postgres
+to access the Swagger UI.
 
-```env
-DATABASE_URL=postgresql+psycopg2://user:password@host:5432/dbname
-```
+# Engineering Decisions
 
-### Neo4j + Supabase (graph load)
+This project was built around a simple principle:
 
-```env
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USER=neo4j
-NEO4J_PASSWORD=...
-NEO4J_DATABASE=intellisupply
-SUPABASE_DB_HOST=...
-SUPABASE_DB_PASSWORD=...
-```
+> **LLMs should make decisions—not numerical predictions.**
 
-See [`.env.example`](.env.example) for the full list (auth, Aura, ML overrides, frontend `VITE_API_URL`).
+Instead of relying on the language model to estimate inventory outcomes, the system separates responsibilities across specialized components.
 
-### Route model path
+| Component | Responsibility |
+|-----------|----------------|
+| LLM | Understand user intent, orchestrate workflow, explain results |
+| Forecasting Model | Predict future demand |
+| Monte Carlo Engine | Generate thousands of possible inventory futures |
+| DES Engine | Simulate warehouse operations over time |
+| Decision Engine | Compare intervention strategies |
+| Policy Engine | Validate whether actions can be executed |
+| Backend Services | Execute approved business actions |
 
-Default: `models/route_ranker.pkl`.  
-Override: `ROUTE_RANKER_MODEL` env var. ETA default: `models/eta_lightgbm_model.pkl` (`ETA_MODEL_PATH`).
+This separation ensures recommendations remain explainable, reproducible, and grounded in deterministic computation.
 
 ---
 
-## Development workflows
+# Design Principles
 
-### Train the route ranker
+## Separation of Reasoning and Computation
 
-1. Train with your local notebook workflow (`.ipynb` files are gitignored).
-2. Export `route_ranker.pkl` to `models/route_ranker.pkl`.
-3. Optional pipeline CSVs (`cluster_assignments.csv`, `orders_clustered.csv`) also live under `models/`.
+The language model never predicts:
 
-Metrics, leakage fixes, and feature list: [ml_services/route_prediction/README.md](ml_services/route_prediction/README.md).
+- demand
+- stock levels
+- probabilities
+- inventory transfers
 
-### Run the full dispatch pipeline (demo)
+Instead, these values are generated by deterministic models and simulation engines.
 
-End-to-end: **cluster → courier assign → sequence predict → JSON/CSV/map outputs**.
+The LLM is only responsible for:
 
-```powershell
-# From repo root (requires route_ranker.pkl + cluster_assignments.csv from notebook outputs)
-python -m ml_services.route_prediction.full_pipeline.run_demo
-```
-
-| Input | Path |
-|-------|------|
-| Sample orders | `ml_services/route_prediction/full_pipeline/data/synthetic_orders.json` |
-| Sample couriers | `ml_services/route_prediction/full_pipeline/data/synthetic_couriers.json` |
-| Outputs | `ml_services/route_prediction/full_pipeline/outputs/` |
-
-Pipeline code: `ml_services/route_prediction/full_pipeline/pipeline.py`.
-
-### Phase-1 clustering notebook
-
-Phase-1 clustering produces `cluster_assignments.csv` under `models/` used by `CourierAssigner`.
+- understanding intent
+- orchestrating the workflow
+- generating natural language explanations
 
 ---
 
-## Testing
+## Explicit Workflow State
 
-Install dev dependencies and run the full suite from repo root:
+Every stage operates on shared workflow state instead of relying solely on the LLM context window.
 
-```powershell
-pytest -v
-```
+The state stores:
 
-### Orchestrator (legacy CLI runner)
+- parsed scenario
+- forecast outputs
+- simulation parameters
+- candidate interventions
+- optimization scores
+- execution status
 
-```powershell
-cd agentic_ai
-python -m tests.test_orchestrator
-```
-
----
-
-## Documentation
-
-| Topic | Location |
-|-------|----------|
-| Route prediction, metrics, inference API | [ml_services/route_prediction/README.md](ml_services/route_prediction/README.md) |
-| Unified ML gateway | [FastAPI/README.md](FastAPI/README.md) |
-| Demand forecasting (HF Space client) | [models/hf_client.py](models/hf_client.py) |
-| ETA prediction | [ml_services/eta-prediction/README.md](ml_services/eta-prediction/README.md) |
-| Neo4j + GraphRAG setup | [rag/graphdb/README.md](rag/graphdb/README.md) |
-| Frontend app | [frontend/app/README.md](frontend/app/README.md) |
+This enables retries, debugging, and deterministic execution.
 
 ---
 
-## Roadmap
+## Simulation Before Recommendation
 
-| Item | Status |
-|------|--------|
-| Congestion-aware routing & dynamic reassignment | Planned (Phase 3) |
-| Planning agent (business problem → phased ops plan) | Planned |
-| Deeper frontend ↔ live agent/API integration | In progress |
+Rather than immediately recommending an action, the system evaluates multiple strategies independently.
 
----
+For example:
 
-## Security notes
+- no intervention
+- inventory transfer
+- expedited replenishment
 
-- Do **not** commit `.env`, API keys, or credentials.
-- `full_pipeline/outputs/` and HTML route maps are generated artifacts — safe to gitignore for clean repos.
-- Rotate keys if they were ever committed.
+Each option is simulated before comparison.
+
+Only then is the optimal strategy recommended.
 
 ---
 
-## License
+## Policy-Governed Automation
 
-No license file is specified in the repository root. Add one before public distribution.
+Operational actions should not execute simply because an LLM recommends them.
+
+Every recommendation passes through configurable business policies such as:
+
+- inventory thresholds
+- warehouse permissions
+- transfer limits
+- approval rules
+
+Only policy-compliant actions are eligible for automatic execution.
+
+---
+
+## Modular Architecture
+
+Every major component is independently replaceable.
+
+Examples:
+
+- Replace the forecasting model without changing orchestration.
+- Add a new optimization algorithm without modifying simulations.
+- Introduce additional execution tools without redesigning the workflow.
+
+This keeps the system maintainable as requirements evolve.
+
+---
+
+# Challenges
+
+## Balancing Explainability and Automation
+
+One of the biggest challenges was ensuring that recommendations remained trustworthy.
+
+Instead of allowing the LLM to generate operational decisions directly, every recommendation is backed by:
+
+- forecasting outputs
+- simulation results
+- optimization logic
+
+This makes the decision process transparent and easier to validate.
+
+---
+
+## Handling Uncertainty
+
+Inventory planning is inherently probabilistic.
+
+Instead of assuming a single future, the platform evaluates thousands of simulated futures using Monte Carlo simulation, providing planners with probability-based recommendations rather than deterministic guesses.
+
+---
+
+## Keeping the Workflow Extensible
+
+The workflow was designed as a sequence of independent stages rather than a monolithic pipeline.
+
+This allows individual components to evolve without affecting the overall architecture.
+
+---
+
+# Future Improvements
+
+Planned enhancements include:
+
+- Multi-agent collaboration for specialized planning tasks
+- Human-in-the-loop approval workflows
+- Streaming execution updates
+- Long-term planner memory
+- Real-time ERP and WMS integrations
+- Reinforcement learning for policy optimization
+- Multi-warehouse optimization
+- Cost-aware decision planning
+- Evaluation dashboards for simulation accuracy
+- Production monitoring and observability
+
+---
+
+# Acknowledgements
+
+This project was developed as part of my capstone work during my internship at **Relanto Global**.
+
+It combines concepts from:
+
+- Agentic AI
+- Supply Chain Optimization
+- Simulation Modeling
+- Machine Learning
+- Large Language Models
+
+and reflects my interest in building AI systems that assist with operational decision-making rather than simply generating text.
+
+---
+
+# Repository Note
+
+> **Note**
+>
+> This repository was originally developed during my internship using an organization-managed GitHub account (`aarushigupta-relanto`). As this project was completed as my internship capstone project and I have permission to showcase it as part of my personal portfolio, I mirrored the repository to my personal GitHub account after the internship.
+>
+> The original commit history is preserved and reflects my development work. The **Inventory Intelligence Agent** (`Inventory_intelligence_agent/`) was designed and implemented by me, including the agent workflow, orchestration, simulation pipeline, decision engine, backend implementation, and supporting integrations.
+>
+> This mirror exists solely to make the project publicly accessible through my personal GitHub profile while retaining the original development history.
+
+---
+
+# License
+
+This project is licensed under the MIT License.
+
+See the `LICENSE` file for details.
